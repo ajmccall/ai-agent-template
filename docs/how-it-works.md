@@ -18,7 +18,9 @@ your-repo/
     ├── codex/
     ├── claude/
     ├── gemini/
-    └── pi/
+    ├── pi/
+    ├── acli/
+    └── freehand/
 ```
 
 When you `cd` into the repo, `direnv` loads `.envrc`, and the selected tools pick up config from `.agent-profile/...`.
@@ -36,6 +38,8 @@ export CODEX_HOME="${PROFILE_DIR}/codex"
 export CLAUDE_CONFIG_DIR="${PROFILE_DIR}/claude"
 export GEMINI_CLI_HOME="${PROFILE_DIR}/gemini"
 export PI_CODING_AGENT_DIR="${PROFILE_DIR}/pi"
+export ACLI_CONFIG_DIR="${PROFILE_DIR}"
+export FREEHAND_HOME="${PROFILE_DIR}/freehand"
 ```
 
 ## Why paths are anchored from `.envrc`
@@ -66,7 +70,7 @@ Without anchoring to `DIRENV_FILE`, relative paths could depend on the current w
 9. updates `.gitignore` with local-only entries
 10. optionally copies `Brewfile`
 
-On reruns, already configured agents are preserved. Setup steps with side effects, such as GitHub CLI authentication, only run when the relevant agent is newly added.
+On reruns, already configured agents are preserved. Setup steps with side effects, such as GitHub CLI or Freehand authentication, only run when the relevant agent is newly added.
 
 ## Why `.gitignore` is updated
 
@@ -135,6 +139,50 @@ export PI_CODING_AGENT_DIR="${PROFILE_DIR}/pi"
 ```
 
 This scopes Pi's repo-local `auth.json`, `settings.json`, sessions, and other agent state away from the default `~/.pi/agent` directory.
+
+### Atlassian CLI
+Atlassian CLI is redirected with:
+
+```shell
+export ACLI_CONFIG_DIR="${PROFILE_DIR}"
+```
+
+ACLI treats `ACLI_CONFIG_DIR` as a base config directory and writes its own files under an `acli/` child directory. With this template, ACLI configuration files are stored under `.agent-profile/acli/`.
+
+Credential caveats:
+
+- `ACLI_CONFIG_DIR` redirects configuration files, not the system keychain. ACLI 1.3.19 on macOS uses the shared `acli` keychain service with product/account identifiers, not a repository-specific credential namespace.
+- Profiles using the same product/account identity can therefore share credentials across repositories and global CLI use. Login or logout for that identity can affect other profiles; separate config directories do not guarantee independent tokens.
+- The installer does not copy global credentials or change ACLI's keychain behavior. If you require independent credentials for the same identity, use separate OS users or another isolated environment.
+
+Authenticate using the repo-local configuration, for example:
+
+```shell
+ACLI_CONFIG_DIR="$PWD/.agent-profile" acli jira auth login --web
+```
+
+### Freehand
+Freehand is redirected with:
+
+```shell
+export FREEHAND_HOME="${PROFILE_DIR}/freehand"
+```
+
+This replaces the default `~/.freehand` location for Freehand's own state, including `auth.json`, `config.json`, model cache, history, sessions, snapshots and traces. The installer creates a new profile without copying global credentials. When Freehand is newly selected and its CLI is installed, an interactive confirmation offers to run repo-local `freehand login` (ChatGPT sign-in). Skipped, failed, unavailable, or non-interactive login produces a manual command in the summary rather than failing installation. Rerunning the installer detects `FREEHAND_HOME` in `.envrc` and preserves Freehand alongside other configured tools.
+
+Authenticate with the repo-local profile:
+
+```shell
+FREEHAND_HOME="$PWD/.agent-profile/freehand" freehand login
+```
+
+The default login uses ChatGPT. After `direnv` loads the repo environment, `freehand login openai` and `freehand login anthropic` save API keys to the local profile instead.
+
+Provider caveats:
+
+- Inherited API-key environment variables can still supply credentials; `FREEHAND_HOME` does not clear them.
+- Optional Copilot support uses the official SDK's credential store, not Freehand's `auth.json`. The installed Freehand version gives that SDK a base directory at `$FREEHAND_HOME/copilot-sdk`, but system secure storage and inherited GitHub tokens (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) can still affect authentication. `COPILOT_HOME` is for the separate Copilot CLI profile, not a substitute for `FREEHAND_HOME`.
+- Cloud-backed providers can use external credentials such as Google Cloud sign-in or AWS credentials; these are not redirected by `FREEHAND_HOME`.
 
 ## Operational model
 

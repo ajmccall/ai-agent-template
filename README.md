@@ -1,8 +1,8 @@
 # Per-Repo AI Agent Profiles
 
-Keep GitHub, Copilot, Codex, Claude and Gemini state scoped to a single repository.
+Keep GitHub, Copilot, Codex, Claude, Gemini, Pi, Atlassian CLI and Freehand state scoped to a single repository.
 
-This template uses `direnv` to make AI CLI profiles repo-local, so each repository can keep its own isolated login state under `.agent-profile/` instead of reusing global auth from your home directory.
+This template uses `direnv` to make CLI profile directories repo-local under `.agent-profile/` instead of reusing their default home-directory locations. Credential isolation depends on the tool: system keychains, inherited tokens, and external provider credentials can still be shared.
 
 **Good for:** consultants, agencies, multi-org teams, and anyone separating personal/work AI accounts.
 
@@ -16,6 +16,8 @@ This template uses `direnv` to make AI CLI profiles repo-local, so each reposito
 | Claude CLI | Claude CLI profile plus repo-local statusline bootstrap | Anthropic |
 | Gemini CLI | Gemini CLI profile | Google |
 | Pi TUI | Pi agent directory (`auth.json`, settings, sessions) | Multi-provider: GitHub Copilot, OpenAI Codex, Claude, Gemini, and API-key providers |
+| Freehand | Freehand home (`FREEHAND_HOME`): auth, config, sessions and other local state | ChatGPT sign-in and multi-provider API keys; optional Copilot SDK |
+| Atlassian CLI | ACLI config files (`ACLI_CONFIG_DIR`); system keychain credentials may be shared | Atlassian / Jira / Confluence / Rovo Dev / Admin |
 
 ## Sections
 
@@ -43,14 +45,14 @@ This template makes auth local and explicit:
 - CLI state spread across your home directory
 
 ### After
-- isolated auth per repository
+- repo-local auth where supported, with tool-specific credential caveats
 - account switching tied to `cd` + `direnv`
 - repo-local config under `.agent-profile/`
 
 ## Common use cases
 
 ### Consultant or freelancer
-Use different GitHub / Claude / Codex / Gemini accounts for different client repositories.
+Use different GitHub / Claude / Codex / Gemini / Atlassian accounts for different client repositories.
 
 ### Agency or studio
 Keep customer AI credentials isolated per project instead of sharing one global machine-wide login.
@@ -66,6 +68,8 @@ Create temporary or sandboxed agent profiles without disturbing your normal setu
 ## Quick start
 
 ### Automated installation
+
+The installer requires Bash 4+ (the macOS system Bash 3.2 is too old; use a Homebrew-installed Bash).
 
 Run the interactive installer from your target repository:
 
@@ -87,13 +91,14 @@ Or provide the target directory as an argument:
 - detects agents already configured in `.envrc`
 - lets you choose which additional agents to configure
 - preserves existing agents without re-running their auth setup
-- creates `.agent-profile/` directories for selected agents, including Copilot and Pi if selected
+- creates `.agent-profile/` directories for selected agents, including Copilot, Pi, Atlassian CLI and Freehand if selected
 - creates a repo-local Claude statusline script and wires it through `.claude/settings.local.json`
 - generates or updates the installer-managed `.envrc` section
 - runs `direnv allow` after generating or updating `.envrc`
 - updates `.gitignore`
 - optionally copies `Brewfile`
 - if GitHub CLI is installed and you selected GitHub CLI, can optionally run repo-local `gh auth login`
+- if Freehand is installed and newly selected, offers repo-local `freehand login` (ChatGPT sign-in)
 - prints any remaining post-install steps
 
 ### After install
@@ -107,13 +112,31 @@ Most tools will prompt you to authenticate on first run.
 
 #### GitHub CLI Additional Steps
 
-GitHub CLI auth is the main exception: when GitHub CLI is newly added, the installer can run repo-local auth or tell you to run this one-time setup step:
+GitHub CLI and Freehand can also be authenticated during installation: when GitHub CLI is newly added, the installer can run repo-local auth or tell you to run this one-time setup step:
 
 ```shell
 GH_CONFIG_DIR="$PWD/.agent-profile/gh" gh auth login
 ```
 
 Copilot CLI uses `COPILOT_HOME`, so its MCP servers, plugins, sessions, and auth state are stored under `.agent-profile/copilot` when that agent is selected. It will prompt for authentication on first use if the local profile is empty.
+
+#### Atlassian CLI
+
+Select **Atlassian CLI** to keep its configuration files under `.agent-profile/acli/`. This does **not** isolate its system keychain credentials: profiles using the same product/account identity can share stored credentials across repositories and global CLI use. See [Atlassian CLI credential caveats](docs/how-it-works.md#atlassian-cli) before relying on it for account separation.
+
+#### Freehand
+
+Select **Freehand** in the installer to store its local state under `.agent-profile/freehand` using `FREEHAND_HOME`. When Freehand is newly added and its CLI is installed, the interactive installer offers to run repo-local `freehand login` (ChatGPT sign-in). It does not repeat login on reruns for an already configured Freehand profile.
+
+If you skip login, it fails, the CLI is missing, or the installer is non-interactive, the summary prints this manual step. Install the Freehand CLI separately if needed, then run:
+
+```shell
+FREEHAND_HOME="$PWD/.agent-profile/freehand" freehand login
+```
+
+This uses ChatGPT sign-in. For an API key, use `freehand login openai` or `freehand login anthropic` after `direnv` has loaded the repo environment. Existing global Freehand credentials are not copied.
+
+`FREEHAND_HOME` scopes Freehand's own state, not every provider's credential sources. Environment API keys and external provider credentials can still be used; see [Freehand provider caveats](docs/how-it-works.md#freehand).
 
 ## Manual setup
 
@@ -139,7 +162,7 @@ Configure repo-local environment:
 
 ```shell
 cp .envrc.example .envrc
-mkdir -p .agent-profile/{gh,copilot,codex,claude,gemini,pi}
+mkdir -p .agent-profile/{gh,copilot,codex,claude,gemini,pi,acli,freehand}
 direnv allow
 ```
 
@@ -193,6 +216,16 @@ Yes. This setup only affects repositories where you enable it.
 
 ### Does this work from subdirectories?
 Yes. Paths are anchored from the `.envrc` location so the profile stays repo-scoped.
+
+## Running installer tests
+
+The tests use temporary repositories and stubbed `gum` / `direnv` commands; they do not log in or change your real profiles. Use Python 3 and Bash 4+:
+
+```shell
+python3 -m unittest discover -s tests -v
+# macOS, if the default bash is still 3.2:
+BASH_BIN="$(brew --prefix)/bin/bash" python3 -m unittest discover -s tests -v
+```
 
 ## Suggested future improvements
 
