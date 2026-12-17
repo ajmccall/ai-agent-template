@@ -31,4 +31,12 @@ export ACLI_CONFIG_DIR="${PROFILE_DIR}"
 
 # Freehand account, config, and session scope
 export FREEHAND_HOME="${PROFILE_DIR}/freehand"
+
+# Google Cloud CLI account, project, credentials, and ADC scope
+export CLOUDSDK_CONFIG="${PROFILE_DIR}/gcloud"
+# Clear inherited overrides so the repo-local gcloud configuration picks the account and project.
+# To pin values here instead, export them after this managed block.
+unset CLOUDSDK_ACTIVE_CONFIG_NAME CLOUDSDK_CORE_ACCOUNT CLOUDSDK_CORE_PROJECT
+unset CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
+unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT GOOGLE_APPLICATION_CREDENTIALS
 # <<< ai-agent-profile-template <<<

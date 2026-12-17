@@ -36,6 +36,24 @@ confirm_default_no() {
     fi
 }
 
+prompt_text() {
+    local prompt="$1"
+    local placeholder="${2:-}"
+    local reply=""
+
+    # Called inside $(...), so stdout is a pipe: check stdin and stderr, where gum draws its UI.
+    if [[ -n "$GUM" && -t 0 && -t 2 ]]; then
+        reply="$("$GUM" input --header "$prompt" --placeholder "$placeholder" || true)"
+    else
+        read -r -p "$(echo -e "${YELLOW}${prompt}:${NC} ")" reply || true
+    fi
+
+    # Trim surrounding whitespace.
+    reply="${reply#"${reply%%[![:space:]]*}"}"
+    reply="${reply%"${reply##*[![:space:]]}"}"
+    printf '%s' "$reply"
+}
+
 # Cleanup function for temporary files
 cleanup_tmpfiles() {
     local f
@@ -188,7 +206,7 @@ fi
 echo ""
 
 # Interactive agent selection
-declare -a AGENT_KEYS=("gh" "copilot" "codex" "claude" "gemini" "pi" "acli" "freehand")
+declare -a AGENT_KEYS=("gh" "copilot" "codex" "claude" "gemini" "pi" "acli" "freehand" "gcloud")
 declare -A AGENTS
 AGENTS=(
     ["gh"]="GitHub CLI"
@@ -199,6 +217,7 @@ AGENTS=(
     ["pi"]="Pi"
     ["acli"]="Atlassian CLI"
     ["freehand"]="Freehand"
+    ["gcloud"]="Google Cloud CLI"
 )
 
 agent_is_selected() {
@@ -271,6 +290,7 @@ if [[ -f ".envrc" ]]; then
     grep -qE '^[[:space:]]*export[[:space:]]+PI_CODING_AGENT_DIR=' .envrc && DETECTED_AGENTS+=("pi")
     grep -qE '^[[:space:]]*export[[:space:]]+ACLI_CONFIG_DIR=' .envrc && DETECTED_AGENTS+=("acli")
     grep -qE '^[[:space:]]*export[[:space:]]+FREEHAND_HOME=' .envrc && DETECTED_AGENTS+=("freehand")
+    grep -qE '^[[:space:]]*export[[:space:]]+CLOUDSDK_CONFIG=' .envrc && DETECTED_AGENTS+=("gcloud")
 fi
 
 if [[ ${#DETECTED_AGENTS[@]} -gt 0 ]]; then
@@ -554,6 +574,16 @@ generate_envrc_block() {
                     echo '# ACLI writes its files under ${ACLI_CONFIG_DIR}/acli.'
                     echo 'export ACLI_CONFIG_DIR="${PROFILE_DIR}"'
                     ;;
+                gcloud)
+                    echo ''
+                    echo '# Google Cloud CLI account, project, credentials, and ADC scope'
+                    echo 'export CLOUDSDK_CONFIG="${PROFILE_DIR}/gcloud"'
+                    echo '# Clear inherited overrides so the repo-local gcloud configuration picks the account and project.'
+                    echo '# To pin values here instead, export them after this managed block.'
+                    echo 'unset CLOUDSDK_ACTIVE_CONFIG_NAME CLOUDSDK_CORE_ACCOUNT CLOUDSDK_CORE_PROJECT'
+                    echo 'unset CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE'
+                    echo 'unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT GOOGLE_APPLICATION_CREDENTIALS'
+                    ;;
             esac
         done
         echo "$ENVRC_END_MARKER"
@@ -795,6 +825,62 @@ if agent_is_newly_selected "freehand"; then
     fi
 fi
 
+GCLOUD_AUTH_DONE=false
+GCLOUD_AUTH_NEEDS_MANUAL=false
+GCLOUD_AUTH_MANUAL_REASON=""
+GCLOUD_PROJECT_SET=""
+GCLOUD_PROJECT_NEEDS_MANUAL=false
+
+if agent_is_newly_selected "gcloud"; then
+    echo ""
+    info "Google Cloud CLI setup"
+    GCLOUD_PROFILE_DIR="$PWD/.agent-profile/gcloud"
+
+    if command -v gcloud >/dev/null 2>&1; then
+        if has_tty; then
+            # Ignore inherited overrides so login and project land in the repo-local configuration.
+            gcloud_local() {
+                env -u CLOUDSDK_ACTIVE_CONFIG_NAME -u CLOUDSDK_CORE_ACCOUNT -u CLOUDSDK_CORE_PROJECT \
+                    CLOUDSDK_CONFIG="$GCLOUD_PROFILE_DIR" gcloud "$@"
+            }
+
+            if confirm_default_no "Run repo-local gcloud auth login now?"; then
+                if gcloud_local auth login; then
+                    GCLOUD_AUTH_DONE=true
+                    success "gcloud auth completed for this repository profile"
+                else
+                    GCLOUD_AUTH_NEEDS_MANUAL=true
+                    GCLOUD_AUTH_MANUAL_REASON="gcloud auth login did not complete during install."
+                fi
+            else
+                GCLOUD_AUTH_NEEDS_MANUAL=true
+                GCLOUD_AUTH_MANUAL_REASON="gcloud auth login was skipped during install."
+            fi
+
+            GCLOUD_PROJECT_INPUT="$(prompt_text "Default Google Cloud project ID for this repository (blank to skip)" "my-project-id")"
+            if [[ -n "$GCLOUD_PROJECT_INPUT" ]]; then
+                if gcloud_local config set project "$GCLOUD_PROJECT_INPUT"; then
+                    GCLOUD_PROJECT_SET="$GCLOUD_PROJECT_INPUT"
+                    success "Set repo-local gcloud project to ${GCLOUD_PROJECT_SET}"
+                else
+                    GCLOUD_PROJECT_NEEDS_MANUAL=true
+                    warning "Could not set gcloud project to ${GCLOUD_PROJECT_INPUT}"
+                fi
+            else
+                GCLOUD_PROJECT_NEEDS_MANUAL=true
+            fi
+        else
+            GCLOUD_AUTH_NEEDS_MANUAL=true
+            GCLOUD_AUTH_MANUAL_REASON="Installer was not running interactively."
+            GCLOUD_PROJECT_NEEDS_MANUAL=true
+        fi
+    else
+        GCLOUD_AUTH_NEEDS_MANUAL=true
+        GCLOUD_AUTH_MANUAL_REASON="Google Cloud CLI ('gcloud') was not found. Install it before running the login command."
+        GCLOUD_PROJECT_NEEDS_MANUAL=true
+    fi
+fi
+
 echo ""
 success "Installation complete!"
 echo ""
@@ -859,6 +945,39 @@ if [[ "$FREEHAND_AUTH_NEEDS_MANUAL" == true ]]; then
     echo "   Run this once inside the repository (ChatGPT sign-in):"
     echo '   FREEHAND_HOME="$PWD/.agent-profile/freehand" freehand login'
     echo "   For API-key auth instead, use the same FREEHAND_HOME with freehand login openai or freehand login anthropic."
+    echo ""
+fi
+
+if [[ "$GCLOUD_AUTH_DONE" == true || -n "$GCLOUD_PROJECT_SET" ]]; then
+    echo -e "${BLUE}Google Cloud CLI:${NC}"
+    if [[ "$GCLOUD_AUTH_DONE" == true ]]; then
+        echo "   Repo-local gcloud auth was completed during install."
+    fi
+    if [[ -n "$GCLOUD_PROJECT_SET" ]]; then
+        echo "   Repo-local gcloud project: ${GCLOUD_PROJECT_SET}"
+    fi
+    echo ""
+fi
+
+if [[ "$GCLOUD_AUTH_NEEDS_MANUAL" == true || "$GCLOUD_PROJECT_NEEDS_MANUAL" == true ]]; then
+    echo -e "${BLUE}Additional Google Cloud CLI steps:${NC}"
+    if [[ "$GCLOUD_AUTH_NEEDS_MANUAL" == true ]]; then
+        echo "   ${GCLOUD_AUTH_MANUAL_REASON}"
+    fi
+    echo "   Run once inside the repository:"
+    if [[ "$GCLOUD_AUTH_NEEDS_MANUAL" == true ]]; then
+        echo '   CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login'
+    fi
+    if [[ "$GCLOUD_PROJECT_NEEDS_MANUAL" == true ]]; then
+        echo '   CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud config set project YOUR_PROJECT_ID'
+    fi
+    echo ""
+fi
+
+if agent_is_newly_selected "gcloud"; then
+    echo -e "${BLUE}Google Cloud client libraries (optional):${NC}"
+    echo "   For Terraform, SDKs and other tools using Application Default Credentials, run:"
+    echo '   CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth application-default login'
     echo ""
 fi
 

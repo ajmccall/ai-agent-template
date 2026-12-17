@@ -20,7 +20,8 @@ your-repo/
     ├── gemini/
     ├── pi/
     ├── acli/
-    └── freehand/
+    ├── freehand/
+    └── gcloud/
 ```
 
 When you `cd` into the repo, `direnv` loads `.envrc`, and the selected tools pick up config from `.agent-profile/...`.
@@ -40,6 +41,7 @@ export GEMINI_CLI_HOME="${PROFILE_DIR}/gemini"
 export PI_CODING_AGENT_DIR="${PROFILE_DIR}/pi"
 export ACLI_CONFIG_DIR="${PROFILE_DIR}"
 export FREEHAND_HOME="${PROFILE_DIR}/freehand"
+export CLOUDSDK_CONFIG="${PROFILE_DIR}/gcloud"
 ```
 
 ## Why paths are anchored from `.envrc`
@@ -70,7 +72,7 @@ Without anchoring to `DIRENV_FILE`, relative paths could depend on the current w
 9. updates `.gitignore` with local-only entries
 10. optionally copies `Brewfile`
 
-On reruns, already configured agents are preserved. Setup steps with side effects, such as GitHub CLI or Freehand authentication, only run when the relevant agent is newly added.
+On reruns, already configured agents are preserved. Setup steps with side effects, such as GitHub CLI, Freehand or Google Cloud CLI authentication, only run when the relevant agent is newly added.
 
 ## Why `.gitignore` is updated
 
@@ -183,6 +185,35 @@ Provider caveats:
 - Inherited API-key environment variables can still supply credentials; `FREEHAND_HOME` does not clear them.
 - Optional Copilot support uses the official SDK's credential store, not Freehand's `auth.json`. The installed Freehand version gives that SDK a base directory at `$FREEHAND_HOME/copilot-sdk`, but system secure storage and inherited GitHub tokens (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) can still affect authentication. `COPILOT_HOME` is for the separate Copilot CLI profile, not a substitute for `FREEHAND_HOME`.
 - Cloud-backed providers can use external credentials such as Google Cloud sign-in or AWS credentials; these are not redirected by `FREEHAND_HOME`.
+
+### Google Cloud CLI
+The Google Cloud CLI is redirected with:
+
+```shell
+export CLOUDSDK_CONFIG="${PROFILE_DIR}/gcloud"
+unset CLOUDSDK_ACTIVE_CONFIG_NAME CLOUDSDK_CORE_ACCOUNT CLOUDSDK_CORE_PROJECT
+unset CLOUDSDK_AUTH_ACCESS_TOKEN_FILE CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE
+unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT GOOGLE_APPLICATION_CREDENTIALS
+```
+
+`CLOUDSDK_CONFIG` replaces the default `~/.config/gcloud` directory. gcloud stores its credential database, named configurations (active account, default project, region and other properties) and Application Default Credentials there, so a repository's Google identity and project are separate from your global gcloud setup. Google client libraries also read ADC from `CLOUDSDK_CONFIG`.
+
+The `unset` lines drop overrides inherited from your shell. Otherwise a global `CLOUDSDK_CORE_PROJECT`, `CLOUDSDK_CORE_ACCOUNT` or `GOOGLE_APPLICATION_CREDENTIALS` would take precedence over the repo-local configuration. `direnv` restores them when you leave the repository.
+
+When gcloud is newly selected and installed, an interactive installer offers `gcloud auth login` for the repo-local profile, then asks for a default project ID and runs `gcloud config set project`. Skipped, failed, unavailable or non-interactive setup prints manual commands instead of failing installation:
+
+```shell
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud config set project YOUR_PROJECT_ID
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth application-default login  # optional ADC
+```
+
+To pin the account or project in `.envrc` instead of the gcloud configuration, export `CLOUDSDK_CORE_ACCOUNT` or `CLOUDSDK_CORE_PROJECT` **after** the installer-managed block, so the `unset` lines don't clear them.
+
+Caveats:
+
+- `GOOGLE_CLOUD_PROJECT` is left alone because other tools, such as Gemini CLI, use it. Client libraries may prefer it to the gcloud project, so unset or set it per repository if that matters.
+- Existing global gcloud credentials are not copied; each repository signs in separately.
 
 ## Operational model
 

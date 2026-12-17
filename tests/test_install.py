@@ -55,6 +55,15 @@ class InstallerTests(unittest.TestCase):
             'exit "${FREEHAND_TEST_EXIT:-0}"\n'
         )
         freehand.chmod(0o755)
+        self.gcloud_log = self.base / "gcloud.log"
+        self.env["GCLOUD_TEST_LOG"] = str(self.gcloud_log)
+        gcloud = self.bin / "gcloud"
+        gcloud.write_text(
+            '#!/bin/sh\n'
+            'printf "%s|%s|%s\\n" "$CLOUDSDK_CONFIG" "${CLOUDSDK_CORE_PROJECT-unset}" "$*" >> "$GCLOUD_TEST_LOG"\n'
+            'exit "${GCLOUD_TEST_EXIT:-0}"\n'
+        )
+        gcloud.chmod(0o755)
         # Avoid the optional Brewfile prompt.
         (self.repo / "Brewfile").write_text("# Existing project tooling\n")
 
@@ -66,13 +75,14 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def install_interactively(self, confirm=True):
+    def install_interactively(self, confirm=True, choose="Freehand", text_input=""):
         # Exercise the real has_tty branch without starting a real login/browser.
         (self.bin / "gum").write_text(
             '#!/bin/sh\n'
             'case "$1" in\n'
-            '  choose) printf "Freehand\\n" ;;\n'
+            f'  choose) printf "{choose}\\n" ;;\n'
             f'  confirm) exit {0 if confirm else 1} ;;\n'
+            f'  input) printf "{text_input}\\n" ;;\n'
             'esac\n'
         )
         master, slave = pty.openpty()
@@ -121,8 +131,8 @@ class InstallerTests(unittest.TestCase):
         )
 
     def test_fresh_freehand_profile_and_rerun(self):
-        # Decline the seven other tools, select Freehand.
-        output = self.install("nnnnnnny")
+        # Decline the seven earlier tools, select Freehand, decline Google Cloud CLI.
+        output = self.install("nnnnnnnyn")
         envrc = self.repo / ".envrc"
         initial = envrc.read_text()
         self.assertIn("Freehand", output)
@@ -139,7 +149,7 @@ class InstallerTests(unittest.TestCase):
         # Auth state must remain untouched when the installer is rerun.
         sentinel = profile / "auth.json"
         sentinel.write_text('{"test": "preserve"}\n')
-        output = self.install("nnnnnnn")
+        output = self.install("nnnnnnnn")
         self.assertIn("Keeping Freehand", output)
         self.assertNotIn("Additional Freehand step:", output)
         self.assertFalse(self.login_log.exists())
@@ -147,9 +157,9 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(sentinel.read_text(), '{"test": "preserve"}\n')
 
     def test_fresh_atlassian_profile_and_rerun(self):
-        # Decline the first six tools, select Atlassian, decline Freehand.
+        # Decline the first six tools, select Atlassian, decline Freehand and Google Cloud CLI.
         self.env["ACLI_CONFIG_DIR"] = str(self.base / "global-config")
-        output = self.install("nnnnnnyn")
+        output = self.install("nnnnnnynn")
         envrc = self.repo / ".envrc"
         initial = envrc.read_text()
         profile = self.repo / ".agent-profile" / "acli"
@@ -167,7 +177,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(".agent-profile/", (self.repo / ".gitignore").read_text())
         sentinel = profile / "config.yml"
         sentinel.write_text("test: preserve\n")
-        output = self.install("nnnnnnn")
+        output = self.install("nnnnnnnn")
         self.assertIn("Keeping Atlassian CLI", output)
         self.assertEqual(envrc.read_text(), initial)
         self.assertEqual(sentinel.read_text(), "test: preserve\n")
@@ -177,14 +187,14 @@ class InstallerTests(unittest.TestCase):
         envrc = self.repo / ".envrc"
         original = 'export ACLI_CONFIG_DIR="/custom/atlassian"\nexport CUSTOM=keep\n'
         envrc.write_text(original)
-        output = self.install("nnnnnnn")
+        output = self.install("nnnnnnnn")
         self.assertIn("Keeping Atlassian CLI", output)
         self.assertEqual(envrc.read_text(), original)
         self.assertFalse(self.login_log.exists())
 
     def test_unselected_atlassian_is_not_configured(self):
         # Select Codex only.
-        self.install("nnynnnnn")
+        self.install("nnynnnnnn")
         self.assertNotIn("ACLI_CONFIG_DIR", (self.repo / ".envrc").read_text())
         self.assertFalse((self.repo / ".agent-profile" / "acli").exists())
 
@@ -204,8 +214,8 @@ class InstallerTests(unittest.TestCase):
             'export ACLI_CONFIG_DIR="${PROFILE_DIR}"\n'
             f"{END}\nexport CUSTOM_AFTER=keep\n"
         )
-        # Codex and Atlassian are detected; decline five others and add Freehand.
-        self.install("nnnnny")
+        # Codex and Atlassian are detected; decline five others, add Freehand, decline Google Cloud CLI.
+        self.install("nnnnnyn")
         text = envrc.read_text()
         for variable in ("CODEX_HOME", "ACLI_CONFIG_DIR", "FREEHAND_HOME"):
             self.assertEqual(text.count(f"export {variable}="), 1)
@@ -217,7 +227,7 @@ class InstallerTests(unittest.TestCase):
         envrc = self.repo / ".envrc"
         original = 'export FREEHAND_HOME="/custom/freehand"\nexport CUSTOM=keep\n'
         envrc.write_text(original)
-        output = self.install("nnnnnnn")
+        output = self.install("nnnnnnnn")
         self.assertIn("Keeping Freehand", output)
         self.assertNotIn("Additional Freehand step:", output)
         self.assertFalse(self.login_log.exists())
@@ -227,13 +237,13 @@ class InstallerTests(unittest.TestCase):
         envrc = self.repo / ".envrc"
         original = "# Project configuration\nexport CUSTOM=keep\n"
         envrc.write_text(original)
-        self.install("nnnnnnny")
+        self.install("nnnnnnnyn")
         self.assertTrue(envrc.read_text().startswith(original))
         self.assertEqual(envrc.read_text().count("export FREEHAND_HOME="), 1)
 
     def test_unselected_freehand_is_not_configured(self):
         # Select Codex only; no GitHub auth or Claude setup side effects.
-        self.install("nnynnnnn")
+        self.install("nnynnnnnn")
         self.assertNotIn("FREEHAND_HOME", (self.repo / ".envrc").read_text())
         self.assertFalse((self.repo / ".agent-profile" / "freehand").exists())
 
@@ -278,6 +288,100 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(
             self.profile_path(envrc), str(self.repo / ".agent-profile" / "freehand")
         )
+
+    def gcloud_calls(self):
+        if not self.gcloud_log.exists():
+            return []
+        return [line.split("|") for line in self.gcloud_log.read_text().splitlines()]
+
+    def test_fresh_gcloud_profile_and_rerun(self):
+        # Decline the eight other tools, select Google Cloud CLI.
+        output = self.install("nnnnnnnny")
+        envrc = self.repo / ".envrc"
+        initial = envrc.read_text()
+        profile = self.repo / ".agent-profile" / "gcloud"
+        self.assertIn("Google Cloud CLI", output)
+        self.assertIn('export CLOUDSDK_CONFIG="${PROFILE_DIR}/gcloud"', initial)
+        self.assertNotIn("export FREEHAND_HOME=", initial)
+        self.assertTrue(profile.is_dir())
+        self.assertEqual(list(profile.iterdir()), [])
+        self.assertEqual(self.profile_path(envrc, "CLOUDSDK_CONFIG"), str(profile))
+        self.assertIn("Installer was not running interactively.", output)
+        self.assertIn('CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login', output)
+        self.assertIn("gcloud config set project YOUR_PROJECT_ID", output)
+        self.assertEqual(self.gcloud_calls(), [])
+        # Existing gcloud state must survive a rerun without repeating setup.
+        sentinel = profile / "credentials.db"
+        sentinel.write_text("preserve")
+        output = self.install("nnnnnnnn")
+        self.assertIn("Keeping Google Cloud CLI", output)
+        self.assertNotIn("Additional Google Cloud CLI steps:", output)
+        self.assertEqual(envrc.read_text(), initial)
+        self.assertEqual(sentinel.read_text(), "preserve")
+        self.assertEqual(self.gcloud_calls(), [])
+
+    def test_gcloud_envrc_clears_inherited_overrides(self):
+        envrc = self.repo / ".envrc"
+        shutil.copyfile(ROOT / ".envrc.example", envrc)
+        overrides = (
+            "CLOUDSDK_ACTIVE_CONFIG_NAME", "CLOUDSDK_CORE_ACCOUNT", "CLOUDSDK_CORE_PROJECT",
+            "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+            "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "GOOGLE_APPLICATION_CREDENTIALS",
+        )
+        env = dict(self.env, DIRENV_FILE=str(envrc), CLOUDSDK_CONFIG="/global/gcloud")
+        env.update({name: "global" for name in overrides})
+        script = 'source "$DIRENV_FILE"; printf "%s\\n" "$CLOUDSDK_CONFIG"; '
+        script += "".join(f'printf "%s\\n" "${{{name}-unset}}"; ' for name in overrides)
+        lines = subprocess.check_output([BASH, "-c", script], cwd=self.repo, env=env, text=True).splitlines()
+        self.assertEqual(lines[0], str(self.repo / ".agent-profile" / "gcloud"))
+        self.assertEqual(lines[1:], ["unset"] * len(overrides))
+
+    def test_detect_existing_custom_gcloud_profile(self):
+        envrc = self.repo / ".envrc"
+        original = 'export CLOUDSDK_CONFIG="/custom/gcloud"\nexport CUSTOM=keep\n'
+        envrc.write_text(original)
+        output = self.install("nnnnnnnn")
+        self.assertIn("Keeping Google Cloud CLI", output)
+        self.assertEqual(envrc.read_text(), original)
+        self.assertEqual(self.gcloud_calls(), [])
+
+    def test_gcloud_interactive_login_and_project_use_repo_profile(self):
+        # Inherited global settings must not redirect login or the project write.
+        self.env["CLOUDSDK_CONFIG"] = str(self.base / "global-gcloud")
+        self.env["CLOUDSDK_CORE_PROJECT"] = "global-project"
+        output = self.install_interactively(choose="Google Cloud CLI", text_input="  client-project  ")
+        profile = str(self.repo / ".agent-profile" / "gcloud")
+        self.assertEqual(self.gcloud_calls(), [
+            [profile, "unset", "auth login"],
+            [profile, "unset", "config set project client-project"],
+        ])
+        self.assertIn("Repo-local gcloud auth was completed during install.", output)
+        self.assertIn("Repo-local gcloud project: client-project", output)
+        self.assertNotIn("Additional Google Cloud CLI steps:", output)
+        self.assertFalse((self.base / "global-gcloud").exists())
+        # Rerunning must not repeat login.
+        self.install_interactively(choose="", text_input="other-project")
+        self.assertEqual(len(self.gcloud_calls()), 2)
+
+    def test_gcloud_declined_login_and_blank_project_print_manual_steps(self):
+        output = self.install_interactively(confirm=False, choose="Google Cloud CLI")
+        self.assertEqual(self.gcloud_calls(), [])
+        self.assertIn("gcloud auth login was skipped during install.", output)
+        self.assertIn('CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login', output)
+        self.assertIn("gcloud config set project YOUR_PROJECT_ID", output)
+
+    def test_gcloud_failed_login_does_not_fail_install(self):
+        self.env["GCLOUD_TEST_EXIT"] = "1"
+        output = self.install_interactively(choose="Google Cloud CLI", text_input="client-project")
+        self.assertIn("gcloud auth login did not complete during install.", output)
+        self.assertIn("Could not set gcloud project to client-project", output)
+        self.assertIn("Installation complete!", output)
+
+    def test_gcloud_missing_cli_prints_manual_steps(self):
+        (self.bin / "gcloud").unlink()
+        output = self.install_interactively(choose="Google Cloud CLI")
+        self.assertIn("Google Cloud CLI ('gcloud') was not found.", output)
+        self.assertIn('CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login', output)
 
 
 if __name__ == "__main__":

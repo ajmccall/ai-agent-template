@@ -1,6 +1,6 @@
 # Per-Repo AI Agent Profiles
 
-Keep GitHub, Copilot, Codex, Claude, Gemini, Pi, Atlassian CLI and Freehand state scoped to a single repository.
+Keep GitHub, Copilot, Codex, Claude, Gemini, Pi, Atlassian CLI, Freehand and Google Cloud CLI state scoped to a single repository.
 
 This template uses `direnv` to make CLI profile directories repo-local under `.agent-profile/` instead of reusing their default home-directory locations. Credential isolation depends on the tool: system keychains, inherited tokens, and external provider credentials can still be shared.
 
@@ -18,6 +18,7 @@ This template uses `direnv` to make CLI profile directories repo-local under `.a
 | Pi TUI | Pi agent directory (`auth.json`, settings, sessions) | Multi-provider: GitHub Copilot, OpenAI Codex, Claude, Gemini, and API-key providers |
 | Freehand | Freehand home (`FREEHAND_HOME`): auth, config, sessions and other local state | ChatGPT sign-in and multi-provider API keys; optional Copilot SDK |
 | Atlassian CLI | ACLI config files (`ACLI_CONFIG_DIR`); system keychain credentials may be shared | Atlassian / Jira / Confluence / Rovo Dev / Admin |
+| Google Cloud CLI | gcloud config (`CLOUDSDK_CONFIG`): credentials, active account, default project, Application Default Credentials | Google Cloud |
 
 ## Sections
 
@@ -52,7 +53,7 @@ This template makes auth local and explicit:
 ## Common use cases
 
 ### Consultant or freelancer
-Use different GitHub / Claude / Codex / Gemini / Atlassian accounts for different client repositories.
+Use different GitHub / Claude / Codex / Gemini / Atlassian / Google Cloud accounts for different client repositories.
 
 ### Agency or studio
 Keep customer AI credentials isolated per project instead of sharing one global machine-wide login.
@@ -91,7 +92,7 @@ Or provide the target directory as an argument:
 - detects agents already configured in `.envrc`
 - lets you choose which additional agents to configure
 - preserves existing agents without re-running their auth setup
-- creates `.agent-profile/` directories for selected agents, including Copilot, Pi, Atlassian CLI and Freehand if selected
+- creates `.agent-profile/` directories for selected agents, including Copilot, Pi, Atlassian CLI, Freehand and Google Cloud CLI if selected
 - creates a repo-local Claude statusline script and wires it through `.claude/settings.local.json`
 - generates or updates the installer-managed `.envrc` section
 - runs `direnv allow` after generating or updating `.envrc`
@@ -99,6 +100,7 @@ Or provide the target directory as an argument:
 - optionally copies `Brewfile`
 - if GitHub CLI is installed and you selected GitHub CLI, can optionally run repo-local `gh auth login`
 - if Freehand is installed and newly selected, offers repo-local `freehand login` (ChatGPT sign-in)
+- if Google Cloud CLI is installed and newly selected, offers repo-local `gcloud auth login` and asks for a default project ID
 - prints any remaining post-install steps
 
 ### After install
@@ -138,6 +140,21 @@ This uses ChatGPT sign-in. For an API key, use `freehand login openai` or `freeh
 
 `FREEHAND_HOME` scopes Freehand's own state, not every provider's credential sources. Environment API keys and external provider credentials can still be used; see [Freehand provider caveats](docs/how-it-works.md#freehand).
 
+#### Google Cloud CLI
+
+Select **Google Cloud CLI** to point `CLOUDSDK_CONFIG` at `.agent-profile/gcloud`. gcloud keeps its credentials, active account, default project and Application Default Credentials (ADC) in that directory, so each repository has its own Google login and project. Once `direnv` loads the repo, plain `gcloud` commands use them.
+
+When gcloud is newly added and installed, the interactive installer offers to run repo-local `gcloud auth login` and asks for a default project ID. To do it yourself, or to change them later:
+
+```shell
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth login
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud config set project YOUR_PROJECT_ID
+# Optional: ADC for Terraform, client libraries and SDKs
+CLOUDSDK_CONFIG="$PWD/.agent-profile/gcloud" gcloud auth application-default login
+```
+
+Check what the repo is using with `gcloud config list`. The generated `.envrc` also unsets inherited gcloud account and project overrides and `GOOGLE_APPLICATION_CREDENTIALS`, so global settings can't pick the account or project. See [Google Cloud CLI notes](docs/how-it-works.md#google-cloud-cli).
+
 ## Manual setup
 
 <details>
@@ -162,7 +179,7 @@ Configure repo-local environment:
 
 ```shell
 cp .envrc.example .envrc
-mkdir -p .agent-profile/{gh,copilot,codex,claude,gemini,pi,acli,freehand}
+mkdir -p .agent-profile/{gh,copilot,codex,claude,gemini,pi,acli,freehand,gcloud}
 direnv allow
 ```
 
